@@ -16,6 +16,7 @@ import androidx.core.app.NotificationCompat
 import com.sameerasw.essentials.R
 import com.sameerasw.essentials.data.repository.SettingsRepository
 import com.sameerasw.essentials.domain.model.ShutUpAppConfig
+import com.sameerasw.essentials.domain.model.disableWirelessDebugging
 import com.sameerasw.essentials.services.receivers.ShutUpRestoreReceiver
 import com.sameerasw.essentials.utils.ShizukuUtils.toggleShizuku
 import kotlinx.coroutines.delay

@@ -68,6 +68,8 @@ import com.sameerasw.essentials.utils.PowerButtonGestures
 import com.sameerasw.essentials.utils.BubbleWindowDetector
 import com.sameerasw.essentials.utils.VolumePanelDetector
 import com.sameerasw.essentials.utils.media.AppVolumeController
+import com.sameerasw.essentials.utils.ServiceUtils
+import com.sameerasw.essentials.utils.ShutUpManager
 import com.sameerasw.essentials.utils.performHapticFeedback
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -671,6 +673,20 @@ class ScreenOffAccessibilityService :
             }
         updateSnippetTextListening()
         wallpaperDockHandler.updateEventSubscription()
+
+        // If ShutUp had muted accessibility (by blanking enabled_accessibility_services) and
+        // the service was killed and then restarted by the OS after restore, the in-memory
+        // flags may still be true from a prior partial restore. Clear them here so that
+        // Duo, AppFlowHandler, and AppDetectionService all resume normal event routing.
+        // Only reset if no ShutUp backup is currently pending (i.e. restore is done / not active).
+        val repo = SettingsRepository(this)
+        if (ShutUpManager.isAccessibilityMuted &&
+            repo.getShutUpOriginalSettings().isEmpty()
+        ) {
+            ShutUpManager.isAccessibilityMuted = false
+            ShutUpManager.settingsCurrentlyApplied = false
+            android.util.Log.d("ScreenOffService", "onServiceConnected: cleared stale ShutUp mute flags")
+        }
         updateOmniOverlay()
         com.sameerasw.essentials.island.service.SharedOverlayWindow.revalidate()
         duoOverlayHandler.restart()
@@ -804,6 +820,7 @@ class ScreenOffAccessibilityService :
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
+        if (com.sameerasw.essentials.utils.ShutUpManager.isAccessibilityMuted) return
 
         if (event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
             wallpaperDockHandler.onContentChanged(event)

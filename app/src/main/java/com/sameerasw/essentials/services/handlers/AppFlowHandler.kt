@@ -38,12 +38,17 @@ import com.sameerasw.essentials.domain.diy.DIYRepository
 import com.sameerasw.essentials.domain.model.AppSelection
 import com.sameerasw.essentials.domain.model.BackGestureAppConfig
 import com.sameerasw.essentials.domain.model.ShutUpAppConfig
+import com.sameerasw.essentials.domain.model.disableWirelessDebugging
+import com.sameerasw.essentials.R
+import com.sameerasw.essentials.services.AppDetectionService
 import com.sameerasw.essentials.services.NotificationListener
+import com.sameerasw.essentials.services.ShutUpForegroundService
 import com.sameerasw.essentials.services.automation.executors.CombinedActionExecutor
 import com.sameerasw.essentials.services.tiles.ScreenOffAccessibilityService
 import com.sameerasw.essentials.utils.FreezeManager
 import com.sameerasw.essentials.utils.HapticUtil
 import com.sameerasw.essentials.utils.OwnAppForeground
+import com.sameerasw.essentials.utils.ShutUpManager
 import com.sameerasw.essentials.utils.LauncherUtils
 import com.sameerasw.essentials.utils.StatusBarManager
 import com.sameerasw.essentials.utils.ShutUpRestore
@@ -74,7 +79,11 @@ class AppFlowHandler private constructor(
         override fun onTrimMemory(level: Int) {}
     }
 
-    private val prefsChangeListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> }
+    private val prefsChangeListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        when (key) {
+            SettingsRepository.KEY_SHUT_UP_SELECTED_APPS -> cachedShutUpConfigs = null
+        }
+    }
 
     private val mediaReceiver = object : android.content.BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {}
@@ -102,6 +111,15 @@ class AppFlowHandler private constructor(
         private set
     private var currentUsageStatsPackage: String? = null
 
+    // Shut-Up State
+    private var pendingShutUpRestoreJob: Job? = null
+    private var pendingShutUpRestorePackage: String? = null
+
+    @Volatile private var cachedShutUpConfigs: List<ShutUpAppConfig>? = null
+
+    private fun getShutUpConfigs(repo: SettingsRepository = settingsRepository): List<ShutUpAppConfig> {
+        return cachedShutUpConfigs ?: repo.loadShutUpConfigs().also { cachedShutUpConfigs = it }
+    }
     private val shutUpReceiver =
         object : BroadcastReceiver() {
             override fun onReceive(
@@ -261,18 +279,24 @@ class AppFlowHandler private constructor(
         }
     }
 
-    fun onPackageChanged(packageName: String, isFromUsageStats: Boolean = false) {
+    fun onPackageChanged(
+        packageName: String,
+        isFromUsageStats: Boolean = false,
+        isAccessibilityWindowEvent: Boolean = false,
+        isFullScreenWindow: Boolean = true,
+    ) {
         val useUsageAccess = settingsRepository.getBoolean(SettingsRepository.KEY_USE_USAGE_ACCESS, false) &&
                 com.sameerasw.essentials.services.AppDetectionService.isRunning
 
-        val isAccessibilityActive = com.sameerasw.essentials.services.tiles.ScreenOffAccessibilityService.instance != null
+        val isAccessibilityActive = ScreenOffAccessibilityService.instance != null &&
+                !ShutUpManager.isAccessibilityMuted
 
         // When Usage Access mode is enabled and running, drop accessibility events to prevent race conditions.
         if (!isFromUsageStats && useUsageAccess) {
             return
         }
 
-        // When Usage Access mode is disabled, drop usage stats poll events UNLESS accessibility is inactive.
+        // When Usage Access mode is disabled, drop usage stats poll events UNLESS accessibility is inactive or muted by ShutUp.
         if (isFromUsageStats && isAccessibilityActive && !useUsageAccess) {
             return
         }
@@ -287,12 +311,22 @@ class AppFlowHandler private constructor(
             return
         }
 
+        // Note: spurious non-full-screen events from a ShutUp target (dialogs, animations)
+        // are filtered inside checkShutUp via the ShutUpManager.settingsCurrentlyApplied + currentPackage guard.
+
+        if (packageName == currentPackage) {
+            return
+        }
         val oldPackage = currentPackage
         currentPackage = packageName
 
         if (oldPackage != null && oldPackage != packageName) {
             if (oldPackage != context.packageName) {
                 lastLeaveTimes[oldPackage] = System.currentTimeMillis()
+                if (lastLeaveTimes.size > 50) {
+                    val cutoff = System.currentTimeMillis() - 3600_000L
+                    lastLeaveTimes.entries.removeIf { it.value < cutoff }
+                }
             }
             if (confirmedGatePackages.contains(oldPackage)) {
                 pendingGateLeaveRunnables.remove(oldPackage)?.let { handler.removeCallbacks(it) }
@@ -334,6 +368,10 @@ class AppFlowHandler private constructor(
         checkGestureBarAutomation(packageName)
         checkClockOnLauncher(packageName)
         checkBackGestureApps(packageName)
+
+        // Accessibility events are the fastest automatic launch signal. The manager serializes
+        // this with the foreground-service fallback and periodic enforcement.
+        checkShutUp(packageName)
     }
 
     fun onAuthenticated(packageName: String) {
@@ -369,6 +407,44 @@ class AppFlowHandler private constructor(
         val now = System.currentTimeMillis()
         if (now - session.startTimeMillis > session.durationMillis) return null
         return session
+    }
+
+    private fun checkShutUp(packageName: String) {
+        val serviceEnabled = settingsRepository.isShutUpServiceEnabled()
+        if (!serviceEnabled) return
+
+        val configs = getShutUpConfigs()
+        val config = configs.find { it.packageName == packageName && it.isEnabled } ?: return
+
+        // If settings are already applied and currentPackage hasn't transitioned to this app
+        // yet, the event is from a background dialog/animation of the ShutUp target (e.g. a
+        // DigiLocker activity finishing in the background while the user is on the launcher).
+        // Returning here preserves any pending restore job without cancelling it.
+        if (ShutUpManager.settingsCurrentlyApplied && currentPackage != packageName) {
+            Log.d(
+                "AppFlowHandler",
+                "checkShutUp: spurious background event for $packageName (currentPackage=$currentPackage), skipping",
+            )
+            return
+        }
+
+        // Cancel any pending restoration immediately when entering/returning to a Shut-Up app.
+        pendingShutUpRestoreJob?.cancel()
+        pendingShutUpRestoreJob = null
+        pendingShutUpRestorePackage = null
+
+        ShutUpManager.preApplyShutUpSettings(context, config, settingsRepository)
+
+        scope.launch(Dispatchers.IO) {
+            Log.d("AppFlowHandler", "checkShutUp: Shell reinforcement for $packageName")
+            ShutUpManager.applyShutUpSettings(
+                context,
+                config,
+                settingsRepository,
+                reinforcement = true,
+            )
+        }
+    }
     }
 
     private fun checkAppLock(packageName: String) {
@@ -766,10 +842,13 @@ class AppFlowHandler private constructor(
         Log.d("AppFlowHandler", "checkShutUpRestore: old=$oldPackage, new=$newPackage")
         if (oldPackage == null || oldPackage == newPackage) return
 
-        val settingsRepository =
-            com.sameerasw.essentials.data.repository
-                .SettingsRepository(context)
-        val shutUpConfigs = settingsRepository.loadShutUpConfigs()
+        // Do not trigger restore if newPackage is an ignored package (system dialogs, permission controllers, etc.)
+        if (newPackage != null && (isIgnoredPackage(newPackage) || ShutUpManager.isPackageIgnored(newPackage))) {
+            Log.d("AppFlowHandler", "checkShutUpRestore: newPackage $newPackage is ignored, skipping restore")
+            return
+        }
+
+        val shutUpConfigs = getShutUpConfigs()
 
         val wasShutUpConfig = shutUpConfigs.find { it.packageName == oldPackage && it.isEnabled }
 
@@ -779,7 +858,7 @@ class AppFlowHandler private constructor(
         // We consider the new app a Shut-Up app if it's in the list OR if it's the shortcut activity
         val isNewAppShutUp =
             shutUpConfigs.any { it.packageName == newPackage && it.isEnabled } ||
-                newPackage == "com.sameerasw.essentials.ShutUpShortcutActivity"
+                newPackage == context.packageName
 
         Log.d(
             "AppFlowHandler",
@@ -789,8 +868,12 @@ class AppFlowHandler private constructor(
         // If it's already frozen, we've already handled it
         if (isAlreadyFrozen) return
 
-        // If we are entering a Shut-Up app, cancel ANY pending countdowns for other apps
+        // If we are entering a Shut-Up app, cancel ANY pending countdowns & restorations
         if (isNewAppShutUp) {
+            pendingShutUpRestoreJob?.cancel()
+            pendingShutUpRestoreJob = null
+            pendingShutUpRestorePackage = null
+
             if (activeCountdowns.isNotEmpty()) {
                 Log.d(
                     "AppFlowHandler",
@@ -803,7 +886,17 @@ class AppFlowHandler private constructor(
         }
 
         if (wasShutUpConfig != null && !isNewAppShutUp) {
+            if (ShutUpForegroundService.isRunning && ShutUpManager.isAccessibilityMuted) {
+                Log.d("AppFlowHandler", "checkShutUpRestore: Accessibility is muted and ShutUpForegroundService is active, yielding restore & auto-archive")
+                return
+            }
+            if (ShutUpManager.restoreInProgress) {
+                Log.d("AppFlowHandler", "checkShutUpRestore: restore already in progress in ShutUpManager, skipping duplicate")
+                return
+            }
             Log.d("AppFlowHandler", "checkShutUpRestore: Triggering restoration for $oldPackage")
+            pendingShutUpRestoreJob?.cancel()
+            pendingShutUpRestorePackage = oldPackage
             restoreShutUpSettings(
                 settingsRepository,
                 wasShutUpConfig,
@@ -1042,23 +1135,54 @@ class AppFlowHandler private constructor(
             return
         }
 
-        scope.launch {
-            // Delay to ensure the app has fully settled before restoring system settings
-            delay((repository.getShutUpRestoreDelay() * 1000L).milliseconds)
-
-            if (repository.getShutUpRestoreMode() == "Notify") {
-                if (repository.getShutUpOriginalSettings().isNotEmpty()) {
+        val mode = repository.getShutUpRestoreMode()
+        if (mode == "Notify") {
+            pendingShutUpRestoreJob = scope.launch {
+                val delaySeconds = repository.getShutUpRestoreDelay().coerceAtLeast(0)
+                if (delaySeconds > 0) {
+                    delay(delaySeconds * 1000L)
+                }
+                val current = currentPackage
+                val isCurrentShutUp = getShutUpConfigs(repository).any { it.packageName == current && it.isEnabled }
+                if (!isCurrentShutUp) {
                     ShutUpRestore.showNotification(context, wasShutUpConfig?.packageName, autoArchivePackage)
                 }
+                pendingShutUpRestoreJob = null
+                pendingShutUpRestorePackage = null
+            }
+            return
+        }
+
+        pendingShutUpRestoreJob = scope.launch {
+            // Delay to ensure the app has fully settled before restoring system settings
+            val delaySeconds = repository.getShutUpRestoreDelay().coerceAtLeast(0)
+            if (delaySeconds > 0) {
+                delay(delaySeconds * 1000L)
+            }
+
+            // Check if user is currently inside a Shut-Up app before restoring
+            val current = currentPackage
+            val isCurrentShutUp = getShutUpConfigs(repository).any { it.packageName == current && it.isEnabled }
+            if (isCurrentShutUp) {
+                Log.d("AppFlowHandler", "restoreShutUpSettings: User is currently in Shut-Up app $current — skipping restore")
+                pendingShutUpRestoreJob = null
+                pendingShutUpRestorePackage = null
                 return@launch
             }
 
-            ShutUpRestore.restore(context, wasShutUpConfig)
+            withContext(Dispatchers.IO) {
+                ShutUpManager.restoreOriginalSettings(context, repository)
+                if (wasShutUpConfig != null && wasShutUpConfig.attemptShizukuRestart && repository.isShutUpAttemptShizukuRestartEnabled()) {
+                    ShutUpManager.restartShizuku(context)
+                }
+            }
 
             // Start auto-archive countdown AFTER everything is restored and Shizuku is starting
             if (autoArchivePackage != null) {
                 startAutoArchiveCountdown(autoArchivePackage)
             }
+            pendingShutUpRestoreJob = null
+            pendingShutUpRestorePackage = null
         }
     }
 

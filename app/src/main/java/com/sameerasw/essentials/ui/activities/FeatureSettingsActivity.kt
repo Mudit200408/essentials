@@ -316,6 +316,9 @@ private fun FeatureSettingsContent(
             val isNotificationListenerEnabled by viewModel.isNotificationListenerEnabled
             val isReadPhoneStateEnabled by viewModel.isReadPhoneStateEnabled
             val isShizukuPermissionGranted by viewModel.isShizukuPermissionGranted
+            val isWriteSettingsEnabled by viewModel.isWriteSettingsEnabled
+            val isUsageStatsPermissionGranted by viewModel.isUsageStatsPermissionGranted
+            val isPostNotificationsEnabled by viewModel.isPostNotificationsEnabled
 
             var watchSyncSoundModeEnabled by remember {
                 mutableStateOf(prefs.getBoolean("watch_sync_sound_mode_enabled", false))
@@ -391,6 +394,9 @@ private fun FeatureSettingsContent(
                 isNotificationListenerEnabled,
                 isReadPhoneStateEnabled,
                 isShizukuPermissionGranted,
+                isWriteSettingsEnabled,
+                isUsageStatsPermissionGranted,
+                isPostNotificationsEnabled,
             ) {
                 val hasMissingPermissions =
                     when (featureId) {
@@ -461,7 +467,7 @@ private fun FeatureSettingsContent(
                                 context,
                             )
 
-                        "Shut-Up!" -> !isWriteSecureSettingsEnabled || !viewModel.isUsageStatsPermissionGranted.value
+                        "Shut-Up!" -> !isWriteSecureSettingsEnabled || !isWriteSettingsEnabled || !isUsageStatsPermissionGranted || !isPostNotificationsEnabled
                         "Power and Battery" -> !isWriteSecureSettingsEnabled
                         "Text Snippets" -> !isAccessibilityEnabled
                         "Networks" ->
@@ -963,7 +969,9 @@ private fun FeatureSettingsContent(
 
                                                     "Shut-Up!" ->
                                                         !isWriteSecureSettingsEnabled ||
-                                                            !viewModel.isUsageStatsPermissionGranted.value
+                                                            !viewModel.isWriteSettingsEnabled.value ||
+                                                            !viewModel.isUsageStatsPermissionGranted.value ||
+                                                            !viewModel.isPostNotificationsEnabled.value
                                                     "Power and Battery" -> !isWriteSecureSettingsEnabled
                                                     "Networks" ->
                                                         !isWriteSecureSettingsEnabled &&
@@ -1563,7 +1571,7 @@ private fun FeatureSettingsContent(
                                 ShutUpSettingsUI(
                                     viewModel = viewModel,
                                     modifier = Modifier.padding(top = 16.dp),
-                                    highlightKey = highlightSetting,
+                                    highlightSetting = highlightSetting,
                                 )
                             }
 
