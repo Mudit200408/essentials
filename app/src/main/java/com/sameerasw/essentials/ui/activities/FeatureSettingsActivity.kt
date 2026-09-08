@@ -126,11 +126,13 @@ import com.sameerasw.essentials.ui.features.system.LocationReachedSettingsUI
 import com.sameerasw.essentials.ui.features.system.LockScreenClockSettingsUI
 import com.sameerasw.essentials.ui.features.system.MapsPowerSavingSettingsUI
 import com.sameerasw.essentials.ui.features.system.NavigationSettingsUI
-import com.sameerasw.essentials.ui.features.system.NetworksSettingsUI
+import com.sameerasw.essentials.ui.features.network.NetworksSettingsUI
 import com.sameerasw.essentials.ui.features.system.NotificationLightingSettingsUI
 import com.sameerasw.essentials.ui.features.system.NotificationSnoozingSettingsUI
 import com.sameerasw.essentials.ui.features.system.OtherCustomizationsSettingsUI
 import com.sameerasw.essentials.ui.features.system.FaceUnlockBrightnessSettingsUI
+import com.sameerasw.essentials.ui.features.display.PerAppRefreshRateSettingsUI
+import com.sameerasw.essentials.utils.ShellUtils
 import com.sameerasw.essentials.ui.features.system.PocketModeSettingsUI
 import com.sameerasw.essentials.ui.features.system.VolumeStepsSettingsUI
 import com.sameerasw.essentials.ui.features.system.AppVolumeSettingsUI
@@ -140,7 +142,7 @@ import com.sameerasw.essentials.ui.features.system.RefreshRateSettingsUI
 import com.sameerasw.essentials.ui.features.system.RemoteLockSettingsUI
 import com.sameerasw.essentials.ui.features.system.ScreenLockedSecuritySettingsUI
 import com.sameerasw.essentials.ui.features.system.ScreenOffWidgetSettingsUI
-import com.sameerasw.essentials.ui.features.system.ShutUpSettingsUI
+import com.sameerasw.essentials.ui.features.audio.ShutUpSettingsUI
 import com.sameerasw.essentials.ui.features.system.SnoozeNotificationsSettingsUI
 import com.sameerasw.essentials.ui.features.system.SnippetsSettingsUI
 import com.sameerasw.essentials.ui.features.system.SoundModeTileSettingsUI
@@ -452,6 +454,9 @@ private fun FeatureSettingsContent(
                             )
 
                         "Shut-Up!" -> !isWriteSecureSettingsEnabled || !isWriteSettingsEnabled || !isUsageStatsPermissionGranted || !isPostNotificationsEnabled
+                        "Per app refresh rate" ->
+                            (if (viewModel.isUseUsageAccess.value) !viewModel.isUsageStatsPermissionGranted.value else !isAccessibilityEnabled) ||
+                                !ShellUtils.hasPermission(context)
                         "Power and Battery" -> !isWriteSecureSettingsEnabled
                         "Text Snippets" -> !isAccessibilityEnabled
                         "Networks" ->
@@ -711,6 +716,7 @@ private fun FeatureSettingsContent(
                                                 listOf(
                                                     "Text and animations",
                                                     "Screen refresh rate",
+                                                    "Per app refresh rate",
                                                 ),
                                                 listOf(
                                                     "Caffeinate",
@@ -926,6 +932,10 @@ private fun FeatureSettingsContent(
                                                         !com.sameerasw.essentials.utils.ShellUtils.hasPermission(
                                                             context,
                                                         )
+
+                                                    "Per app refresh rate" ->
+                                                        (if (viewModel.isUseUsageAccess.value) !viewModel.isUsageStatsPermissionGranted.value else !isAccessibilityEnabled) ||
+                                                            !ShellUtils.hasPermission(context)
 
                                                     "Shut-Up!" ->
                                                         !isWriteSecureSettingsEnabled ||
@@ -1450,6 +1460,14 @@ private fun FeatureSettingsContent(
 
                             "Screen refresh rate" -> {
                                 RefreshRateSettingsUI(
+                                    viewModel = viewModel,
+                                    modifier = Modifier.padding(top = 16.dp),
+                                    highlightSetting = highlightSetting,
+                                )
+                            }
+
+                            "Per app refresh rate" -> {
+                                PerAppRefreshRateSettingsUI(
                                     viewModel = viewModel,
                                     modifier = Modifier.padding(top = 16.dp),
                                     highlightSetting = highlightSetting,
