@@ -132,6 +132,7 @@ import com.sameerasw.essentials.ui.features.system.NotificationSnoozingSettingsU
 import com.sameerasw.essentials.ui.features.system.OtherCustomizationsSettingsUI
 import com.sameerasw.essentials.ui.features.system.FaceUnlockBrightnessSettingsUI
 import com.sameerasw.essentials.ui.features.display.PerAppRefreshRateSettingsUI
+import com.sameerasw.essentials.ui.features.livemedia.LiveMediaSettingsUI
 import com.sameerasw.essentials.utils.ShellUtils
 import com.sameerasw.essentials.ui.features.system.PocketModeSettingsUI
 import com.sameerasw.essentials.ui.features.system.VolumeStepsSettingsUI
@@ -395,6 +396,7 @@ private fun FeatureSettingsContent(
                                 !isNotificationLightingAccessibilityEnabled ||
                                 !isNotificationListenerEnabled
                         "Flashlight pulse" -> !isNotificationListenerEnabled
+                        "Live Media" -> !isNotificationListenerEnabled || !isPostNotificationsEnabled || !isAccessibilityEnabled
                         "Hilight", "Hilight notifications", "Hilight live progress" -> !isNotificationListenerEnabled || !isShizukuPermissionGranted
                         "Notification Sync" -> !isNotificationListenerEnabled
                         "Button remap" -> !isAccessibilityEnabled
@@ -734,6 +736,7 @@ private fun FeatureSettingsContent(
                                                     "Notification lighting",
                                                     "Flashlight pulse",
                                                     "Hilight",
+                                                    "Live Media",
                                                 ),
                                                 listOf(
                                                     "Notification snoozing",
@@ -862,6 +865,7 @@ private fun FeatureSettingsContent(
                                                             !isNotificationLightingAccessibilityEnabled ||
                                                             !isNotificationListenerEnabled
                                                     "Flashlight pulse" -> !isNotificationListenerEnabled
+                                                    "Live Media" -> !isNotificationListenerEnabled || !isPostNotificationsEnabled || !isAccessibilityEnabled
                                                     "Hilight", "Hilight notifications", "Hilight live progress" -> !isNotificationListenerEnabled || !isShizukuPermissionGranted
                                                     "Button remap" -> !isAccessibilityEnabled
                                                     "Face unlock brightness" -> !isAccessibilityEnabled
@@ -1532,6 +1536,14 @@ private fun FeatureSettingsContent(
 
                             "Shut-Up!" -> {
                                 ShutUpSettingsUI(
+                                    viewModel = viewModel,
+                                    modifier = Modifier.padding(top = 16.dp),
+                                    highlightSetting = highlightSetting,
+                                )
+                            }
+
+                            "Live Media" -> {
+                                LiveMediaSettingsUI(
                                     viewModel = viewModel,
                                     modifier = Modifier.padding(top = 16.dp),
                                     highlightSetting = highlightSetting,
