@@ -448,7 +448,6 @@ class AodWallpaperOverlayHandler(
     fun onScreenOn() {
         isScreenOff = false
         handler.removeCallbacks(delayedShowOverlayRunnable)
-        if (isShareLockActive()) restoreIfNotPlaying()
         handler.removeCallbacks(timeoutRunnable)
         hideOverlay()
     }
